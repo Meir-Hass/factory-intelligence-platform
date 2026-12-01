@@ -1,0 +1,95 @@
+# =============================================================================
+# Patroni configuration – Node 1  (fi-patroni-1)
+#
+# This node participates in the fi-postgres-cluster.  Whoever wins the
+# ZooKeeper leader election first becomes the primary; the other becomes a
+# streaming replica.  Patroni handles promotion automatically on failure.
+# =============================================================================
+
+scope: fi-postgres-cluster
+namespace: /fi/
+name: patroni-1
+
+# ── REST API ──────────────────────────────────────────────────────────────────
+# Useful for manual inspection: curl http://localhost:8081/cluster
+restapi:
+  listen: 0.0.0.0:8008
+  connect_address: patroni-1:8008
+
+# ── Distributed Configuration Store (DCS) ────────────────────────────────────
+# Reuses the ZooKeeper instance already running for Kafka – no extra container
+# needed.  Patroni stores the leader key and cluster state under /fi/ in ZK.
+zookeeper:
+  hosts: zookeeper:2181
+
+# ── Bootstrap (first-time cluster creation only) ─────────────────────────────
+bootstrap:
+  # Settings stored in the DCS and shared by all cluster members.
+  dcs:
+    ttl: 30                         # leader TTL in seconds
+    loop_wait: 10                   # Patroni heartbeat interval
+    retry_timeout: 10
+    maximum_lag_on_failover: 1048576  # 1 MiB – replica must be this close to promote
+    synchronous_mode: false           # async replication (at-least-once durability)
+
+    postgresql:
+      use_pg_rewind: true   # rewind a demoted primary instead of re-cloning
+      use_slots: true       # use replication slots for reliable WAL retention
+
+      # PostgreSQL GUC parameters applied cluster-wide via Patroni
+      parameters:
+        wal_level: replica
+        hot_standby: "on"
+        max_connections: 200
+        max_wal_senders: 10
+        max_replication_slots: 10
+        wal_keep_size: "256MB"
+        shared_buffers: "256MB"
+        effective_cache_size: "512MB"
+        work_mem: "4MB"
+        log_connections: "on"
+        log_disconnections: "on"
+        log_min_duration_statement: 1000   # ms; logs slow queries
+
+  # initdb flags used when creating the PostgreSQL data directory
+  initdb:
+    - encoding: UTF8
+    - data-checksums   # required for pg_rewind to work reliably
+
+  # pg_hba.conf rules written during bootstrap
+  pg_hba:
+    - local   all         all                         trust
+    - host    all         all         127.0.0.1/32    md5
+    - host    replication replicator  0.0.0.0/0       md5
+    - host    all         fi_admin    0.0.0.0/0       md5
+
+  # Run once after the primary is bootstrapped; creates fi_platform + schema
+  post_init: /etc/patroni/post_init.sh
+
+# ── Node-local PostgreSQL settings ───────────────────────────────────────────
+postgresql:
+  listen: 0.0.0.0:5432
+  connect_address: patroni-1:5432          # advertised to other cluster members
+  data_dir: /var/lib/postgresql/data
+  bin_dir: /usr/lib/postgresql/16/bin
+  pgpass: /tmp/.pgpass
+
+  authentication:
+    superuser:
+      username: fi_admin
+      password: fi_secret
+    replication:
+      username: replicator
+      password: repl_secret
+    rewind:                                # used by pg_rewind after failover
+      username: fi_admin
+      password: fi_secret
+
+  parameters:
+    unix_socket_directories: /var/run/postgresql
+
+tags:
+  nofailover:   false   # eligible to become primary
+  noloadbalance: false  # eligible to serve replica reads
+  clonefrom:    false
+  nosync:       false

@@ -1,0 +1,57 @@
+# =============================================================================
+# Patroni + PostgreSQL 16 image
+#
+# Installs PostgreSQL 16 from the official pgdg apt repository and Patroni
+# (with ZooKeeper DCS support via kazoo) on top of a slim Python 3.11 base.
+#
+# Patroni takes over cluster bootstrapping, streaming replication setup,
+# health monitoring, and automatic failover – replacing the manual
+# postgres-master.conf / postgres-slave-setup.sh approach used in an earlier iteration.
+# =============================================================================
+FROM python:3.11-slim-bookworm
+
+# ── PostgreSQL 16 from official pgdg repo ─────────────────────────────────────
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gnupg curl ca-certificates lsb-release gosu \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+        | gpg --dearmor -o /usr/share/keyrings/postgresql.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/postgresql.gpg] \
+https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        postgresql-16 \
+        postgresql-client-16 \
+    && rm -rf /var/lib/apt/lists/*
+
+# ── Patroni with ZooKeeper DCS support + psycopg2 driver ─────────────────────
+# patroni[zookeeper] pulls in kazoo, the Python ZooKeeper client library.
+RUN pip install --no-cache-dir "patroni[zookeeper]>=3.3" psycopg2-binary
+
+# ── Directories ───────────────────────────────────────────────────────────────
+RUN mkdir -p /var/lib/postgresql/data /etc/patroni /var/run/postgresql \
+    && chown -R postgres:postgres \
+        /var/lib/postgresql \
+        /etc/patroni \
+        /var/run/postgresql
+
+# ── Cluster initialisation artifacts ─────────────────────────────────────────
+# Baked into the image so post_init.sh can always find them, and so the
+# script has the correct executable bit regardless of the host file system.
+COPY --chown=postgres:postgres post_init.sh      /etc/patroni/post_init.sh
+COPY --chown=postgres:postgres postgres-init.sql /etc/patroni/postgres-init.sql
+RUN chmod +x /etc/patroni/post_init.sh
+
+# ── Entrypoint ────────────────────────────────────────────────────────────────
+# Runs as root to fix Docker volume permissions (0700 required by PostgreSQL),
+# then drops to the postgres OS user via gosu before starting Patroni.
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+# patroni.yml is mounted at runtime (different per node via docker-compose).
+# PostgreSQL data directory is mounted as a named volume.
+# Container stays as root; entrypoint drops to postgres after fixing perms.
+
+# 5432 – PostgreSQL  |  8008 – Patroni REST API
+EXPOSE 5432 8008
+
+ENTRYPOINT ["/entrypoint.sh"]

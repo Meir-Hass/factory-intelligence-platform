@@ -1,0 +1,39 @@
+<configuration>
+
+    <!-- Suppress Logback's own internal startup messages -->
+    <statusListener class="ch.qos.logback.core.status.NopStatusListener"/>
+
+    <!-- Console appender with compact timestamp format -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} [%-26logger{26}] %-5level %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- Rolling file appender: rolls daily or at 50 MB, keeps 14 days, gzip compressed -->
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>logs/fi-platform.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>logs/fi-platform.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize>
+            <maxHistory>14</maxHistory>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%-26logger{26}] %-5level %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- Silence noisy Kafka/ZooKeeper internals - only show warnings -->
+    <logger name="org.apache.kafka"  level="WARN"/>
+    <logger name="org.apache.zookeeper" level="WARN"/>
+    <logger name="kafka"             level="WARN"/>
+
+    <!-- FI Platform classes at INFO -->
+    <logger name="com.factoryintel" level="INFO"/>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="FILE"/>
+    </root>
+
+</configuration>
